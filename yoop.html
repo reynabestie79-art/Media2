@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Media Team Hotspot Comms</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #111;
+            color: #fff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .card {
+            background: #222;
+            padding: 2rem;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            text-align: center;
+            width: 90%;
+            max-width: 360px;
+        }
+        h1 { font-size: 1.6rem; color: #39ff14; margin-bottom: 0.5rem; }
+        p { color: #888; font-size: 0.9rem; margin-bottom: 1.5rem; }
+        .input-group {
+            margin-bottom: 1.5rem;
+            text-align: left;
+        }
+        label { font-size: 0.8rem; color: #aaa; text-transform: uppercase; font-weight: bold; }
+        input {
+            width: 100%;
+            padding: 10px;
+            background: #333;
+            border: 1px solid #444;
+            color: white;
+            border-radius: 8px;
+            margin-top: 5px;
+            box-sizing: border-box;
+        }
+        .btn {
+            background: #39ff14;
+            color: #000;
+            border: none;
+            padding: 14px;
+            font-size: 1rem;
+            font-weight: bold;
+            border-radius: 8px;
+            cursor: pointer;
+            width: 100%;
+            transition: 0.2s;
+        }
+        .btn:hover { background: #2cd610; }
+        .btn:disabled { background: #555; color: #888; cursor: not-allowed; }
+        .status { margin-top: 1.5rem; font-size: 0.85rem; color: #ffb300; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>Team Hotspot Voice</h1>
+    <p>Plug in headphones to prevent audio feedback screeching!</p>
+    
+    <div class="input-group">
+        <label for="roomInput">Channel / Room Name</label>
+        <input type="text" id="roomInput" value="mediateam77" placeholder="Enter channel name">
+    </div>
+
+    <button id="connectBtn" class="btn">Join Voice Channel</button>
+    <div id="status" class="status">Status: Waiting to join...</div>
+</div>
+
+<script>
+    const connectBtn = document.getElementById('connectBtn');
+    const roomInput = document.getElementById('roomInput');
+    const statusDiv = document.getElementById('status');
+
+    let audioContext;
+    let socket;
+    
+    // We utilize PieSocket's free testing cluster ID API key for easy local infrastructure setup
+    const API_KEY = "oCd7EMqZsPnAtw65BTACH9XZyYJC86subXIQC9Gc"; 
+    const CLUSTER_ID = "demo";
+
+    connectBtn.addEventListener('click', async () => {
+        const channelId = roomInput.value.trim();
+        if(!channelId) return alert("Please enter a channel name!");
+
+        connectBtn.disabled = true;
+        roomInput.disabled = true;
+        statusDiv.textContent = "Status: Connecting to network routing layer...";
+
+        // Initialize Audio context safely upon user click gesture
+        audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
+
+        // Connect over PieSocket cloud channel WebSocket protocol
+        const wsUrl = `wss://${CLUSTER_ID}.piesocket.com/v3/${channelId}?api_key=${API_KEY}&notify_self=0`;
+        socket = new WebSocket(wsUrl);
+        socket.binaryType = 'arraybuffer';
+
+        socket.onopen = () => {
+            statusDiv.textContent = "Status: Connected to channel! Requesting microphone...";
+            startMicrophoneCapture();
+        };
+
+        socket.onmessage = (event) => {
+            // Process incoming voice data array from other team members
+            const audioData = new Float32Array(event.data);
+            playAudioDataChunk(audioData);
+        };
+
+        socket.onclose = () => {
+            statusDiv.textContent = "Status: Disconnected.";
+            statusDiv.style.color = "#ff1744";
+            connectBtn.disabled = false;
+            roomInput.disabled = false;
+        };
+
+        socket.onerror = (err) => {
+            console.error("WebSocket Error:", err);
+            statusDiv.textContent = "Status: Connection Error.";
+        };
+    });
+
+    async function startMicrophoneCapture() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            statusDiv.textContent = "Status: Voice Active. Streaming Live!";
+            statusDiv.style.color = "#39ff14";
+
+            const source = audioContext.createMediaStreamSource(stream);
+            const processor = audioContext.createScriptProcessor(4096, 1, 1);
+
+            source.connect(processor);
+            processor.connect(audioContext.destination);
+
+            processor.onaudioprocess = (e) => {
+                if (socket && socket.readyState === WebSocket.OPEN) {
+                    const inputData = e.inputBuffer.getChannelData(0);
+                    // Compress stream data to binary array buffer and send over the web network
+                    socket.send(inputData.buffer);
+                }
+            };
+        } catch (err) {
+            statusDiv.textContent = "Status: Mic Blocked! Ensure HTTPS is active and access granted.";
+            statusDiv.style.color = "#ff1744";
+            console.error(err);
+        }
+    }
+
+    function playAudioDataChunk(floatArray) {
+        if (!audioContext) return;
+        
+        const audioBuffer = audioContext.createBuffer(1, floatArray.length, audioContext.sampleRate);
+        audioBuffer.getChannelData(0).set(floatArray);
+        
+        const source = audioContext.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(audioContext.destination);
+        source.start();
+    }
+</script>
+
+</body>
+</html>
